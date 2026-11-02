@@ -37,11 +37,11 @@ def configure(module, root: Path) -> tuple[Path, Path, Path]:
     return source_dir, thumb_dir, readme
 
 
-def write_source(path: Path, color: str) -> None:
+def write_source(path: Path, color: str, image_format: str = "PNG") -> None:
     from PIL import Image
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (1200, 800), color).save(path, "PNG")
+    Image.new("RGB", (1200, 800), color).save(path, image_format)
 
 
 def write_wrong_size_thumb(path: Path) -> None:
@@ -87,6 +87,8 @@ def update_thumb_digest(manifest: Path, thumb: Path) -> None:
 
 
 def main() -> int:
+    from PIL import Image, UnidentifiedImageError
+
     module = load_module()
     with tempfile.TemporaryDirectory(prefix="readme-thumbs-test-") as temp_dir:
         repo = Path(temp_dir) / "repo"
@@ -102,6 +104,31 @@ def main() -> int:
         run(module, ["--check"], 0, "OK readme thumbs: 1 images")
         if snapshot(repo) != before:
             raise AssertionError("--check modified a current thumbnail tree")
+
+        for image_format in ("TIFF", "WEBP"):
+            write_source(source, "orange", image_format)
+            for args in (["--check"], []):
+                before = snapshot(repo)
+                run(module, args, 1, "fixture.png (cannot decode as PNG:")
+                if snapshot(repo) != before:
+                    raise AssertionError("rejecting a disguised source modified files")
+            try:
+                module.render(source, 600, 82)
+            except UnidentifiedImageError:
+                pass
+            else:
+                raise AssertionError(f"render accepted {image_format} disguised as PNG")
+        write_source(source, "orange")
+        run(module, [], 0, "OK readme thumbs: 1 images")
+
+        Image.new("RGB", (600, 400), "orange").save(thumb, "PNG")
+        update_thumb_digest(manifest, thumb)
+        before = snapshot(repo)
+        run(module, ["--check"], 1, "fixture.webp (does not decode)")
+        if snapshot(repo) != before:
+            raise AssertionError("--check rewrote a disguised digest-matching thumb")
+        thumb.unlink()
+        run(module, [], 0, "OK readme thumbs: 1 images")
 
         thumb.unlink()
         before = snapshot(repo)
@@ -161,7 +188,7 @@ def main() -> int:
             raise AssertionError("--check created the missing thumbnail directory")
 
     print(
-        "PASS: README thumbnails reject source, digest, decode, dimensions, orphan, "
+        "PASS: README thumbnails reject source, format, digest, decode, dimensions, orphan, "
         "manifest, and wiring drift without writing in --check mode"
     )
     return 0
